@@ -71,7 +71,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,Menlo
   <button class="go" id="bNext" hidden>Next hole</button>
  </div>
 </div>
-<div id="menu" class="sheet"><div class="wrap"><h1>Mini Links</h1><p>Real swings. Tiny courses.</p></div>
+<div id="menu" class="sheet"><div class="wrap"><h1>Mini Links</h1><p>Real swings. Tiny courses. (v3)</p></div>
  <div class="wrap"><div id="courses"></div>
  <div class="row" style="margin-top:12px"><button class="go" id="bCon">Connect LM1</button><button class="b" id="bSet">Settings</button></div></div></div>
 <div id="set" class="sheet panel" hidden><div class="wrap"><h2>Settings</h2>
@@ -129,12 +129,12 @@ const within=(p,ms,what)=>Promise.race([p,new Promise((_,j)=>setTimeout(()=>j(Er
 const got=e=>{const v=e.target?.value;if(!v)return log('Empty message');const b=new Uint8Array(v.buffer.slice(v.byteOffset,v.byteOffset+v.byteLength));log('Data: '+hex(b));feed(b)};
 let chr=null;
 async function findChar(g){
-  const tries=[['service by full id',()=>g.getPrimaryService(SVC)],['service by short id',()=>g.getPrimaryService(0xffe0)],
-    ['service from list',async()=>{const l=await g.getPrimaryServices();log('Services: '+l.map(x=>x.uuid).join(', '));const m=l.find(x=>/ffe0/i.test(x.uuid));if(!m)throw Error('FFE0 not in list');return m}]];
+  const tries=[['service by full id',()=>g.getPrimaryService(SVC)],
+    ['service from list',async()=>{const l=await g.getPrimaryServices();log('Services: '+l.map(x=>x.uuid).join(', '));const m=l.find(x=>/ffe0/i.test(x.uuid));if(!m)throw Error('FFE0 not in list');return m}],['service by short id',()=>g.getPrimaryService('ffe0')]];
   let err;
   for(const[n,f]of tries)try{
     const v=await within(f(),7000,n);log('Found '+n);
-    for(const[m,q]of[['full id',()=>v.getCharacteristic(CHR)],['short id',()=>v.getCharacteristic(0xffe1)],['list',async()=>{const l=await v.getCharacteristics();log('Characteristics: '+l.map(x=>x.uuid).join(', '));const c=l.find(x=>/ffe1/i.test(x.uuid));if(!c)throw Error('FFE1 not in list');return c}]])
+    for(const[m,q]of[['full id',()=>v.getCharacteristic(CHR)],['list',async()=>{const l=await v.getCharacteristics();log('Characteristics: '+l.map(x=>x.uuid).join(', '));const c=l.find(x=>/ffe1/i.test(x.uuid));if(!c)throw Error('FFE1 not in list');return c}],['short id',()=>v.getCharacteristic('ffe1')]])
       try{return await within(q(),7000,'characteristic by '+m)}catch(e){err=e;log('No '+m+': '+(e?.message||e))}
   }catch(e){err=e;log('No '+n+': '+(e?.message||e))}
   throw err||Error('shot service not found');
@@ -151,14 +151,24 @@ async function attach(quiet){
   setLink(true);log('Connected and listening.');
 }
 function connect(){if(linked)return toast('LM1 is already connected.');show('con',1);scan(false)}
+/* Bluefy only accepts text ids and fails at once on a request it cannot read, so try simpler forms in turn */
+async function pick(all){
+  const any=[{acceptAllDevices:true,optionalServices:[SVC]},{acceptAllDevices:true}];
+  const forms=all?any:[{filters:[{namePrefix:'Shot Scope'}],optionalServices:[SVC]},{filters:[{name:'Shot Scope LM1'}],optionalServices:[SVC]},{filters:[{services:[SVC]}]},...any];
+  let err;
+  for(const[i,f]of forms.entries()){const t=Date.now();
+    try{return await navigator.bluetooth.requestDevice(f)}
+    catch(e){err=e;log(`Search ${i+1} of ${forms.length} failed: ${e?.message||e}`);if(Date.now()-t>1000||/cancel/i.test(e?.message||e))throw e}}
+  throw err;
+}
 async function scan(all){
-  const id=++run;show('kX',0);
+  const id=++run;show('kX',0);log('Mini Links version 3');
   if(!navigator.bluetooth?.requestDevice){
     log(`No Bluetooth. Secure page: ${self.isSecureContext}. Inside another page: ${self!==top}. ${navigator.userAgent}`);show('kX',1);
     return step('This page has no Bluetooth',self!==top?'The game is running inside another page. Open your own GitHub Pages link directly in Bluefy.':'Open your GitHub Pages link in the Bluefy app. It will not work in Safari, Chrome or the Claude app.')}
   step('Looking for your LM1…','Pick Shot Scope LM1 in the list.');
   try{
-    const d=await navigator.bluetooth.requestDevice(all?{acceptAllDevices:true,optionalServices:[SVC,0xffe0]}:{filters:[{namePrefix:'Shot Scope'},{services:[0xffe0]}],optionalServices:[SVC,0xffe0]});
+    const d=await pick(all);
     if(id!==run)return;
     log('Picked: '+(d.name||'unnamed device'));
     if(dev!==d){dev?.removeEventListener?.('gattserverdisconnected',lost);dev=d;dev.addEventListener('gattserverdisconnected',lost)}
